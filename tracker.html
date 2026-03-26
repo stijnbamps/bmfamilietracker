@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Familietracker</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Fraunces:ital,wght@0,300;0,600;1,300&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<!-- Firebase -->
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+  import { getDatabase, ref, onValue } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
+
+  // ╔══════════════════════════════════════════╗
+  // ║  VERVANG DIT MET JOUW FIREBASE CONFIG   ║
+  // ╚══════════════════════════════════════════╝
+  const firebaseConfig = {
+    apiKey: "AIzaSyBBgvXg80IbNLw-4rPLUKensbMoJ7HrYDM",
+    authDomain: "bmfamilietracker.firebaseapp.com",
+    databaseURL: "https://bmfamilietracker-default-rtdb.europe-west1.firebasedatabase.app",
+    projectId: "bmfamilietracker",
+    storageBucket: "bmfamilietracker.firebasestorage.app",
+    messagingSenderId: "488385055540",
+    appId: "1:488385055540:web:fe77290e7eb8f1ce9cf361"
+  };
+
+  // Geheime toegangscode — zet dit ook in deel.html
+  const SECRET_CODE = "familie2024";
+
+  const urlParams = new URLSearchParams(window.location.search);
+  const code = urlParams.get("code");
+
+  if (code !== SECRET_CODE) {
+    document.getElementById("access-denied").style.display = "flex";
+    document.getElementById("app").style.display = "none";
+  } else {
+    document.getElementById("access-denied").style.display = "none";
+    document.getElementById("app").style.display = "flex";
+
+    const app = initializeApp(firebaseConfig);
+    const db = getDatabase(app);
+    const membersRef = ref(db, "locations/");
+
+    const markers = {};
+    const avatarColors = ["#E8572A","#2A9D8F","#E9C46A","#A8DADC","#F4A261","#457B9D"];
+    let colorIndex = 0;
+    const memberColors = {};
+
+    const map = window._map;
+
+    function getInitials(name) {
+      return name.split(" ").map(n => n[0]).join("").toUpperCase().slice(0,2);
+    }
+
+    function createAvatarIcon(name, color) {
+      const initials = getInitials(name);
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="44" height="54" viewBox="0 0 44 54">
+        <filter id="shadow">
+          <feDropShadow dx="0" dy="2" stdDeviation="2" flood-opacity="0.3"/>
+        </filter>
+        <path d="M22 0 C10 0 2 9 2 20 C2 34 22 54 22 54 C22 54 42 34 42 20 C42 9 34 0 22 0Z" fill="${color}" filter="url(#shadow)"/>
+        <circle cx="22" cy="19" r="12" fill="white" opacity="0.95"/>
+        <text x="22" y="24" text-anchor="middle" font-family="DM Mono, monospace" font-size="10" font-weight="500" fill="${color}">${initials}</text>
+      </svg>`;
+      return L.divIcon({
+        html: svg,
+        className: "",
+        iconSize: [44, 54],
+        iconAnchor: [22, 54],
+        popupAnchor: [0, -54]
+      });
+    }
+
+    function timeAgo(timestamp) {
+      const seconds = Math.floor((Date.now() - timestamp) / 1000);
+      if (seconds < 60) return "zojuist";
+      if (seconds < 3600) return `${Math.floor(seconds/60)} min geleden`;
+      if (seconds < 86400) return `${Math.floor(seconds/3600)} uur geleden`;
+      return `${Math.floor(seconds/86400)} dagen geleden`;
+    }
+
+    function updateMemberList(data) {
+      const list = document.getElementById("member-list");
+      list.innerHTML = "";
+      Object.entries(data).forEach(([id, member]) => {
+        const color = memberColors[id];
+        const li = document.createElement("div");
+        li.className = "member-item";
+        li.innerHTML = `
+          <div class="member-avatar" style="background:${color}">${getInitials(member.name)}</div>
+          <div class="member-info">
+            <div class="member-name">${member.name}</div>
+            <div class="member-time">${timeAgo(member.timestamp)}</div>
+          </div>
+          <div class="member-pulse" style="background:${color}"></div>
+        `;
+        li.addEventListener("click", () => {
+          map.setView([member.lat, member.lng], 15, { animate: true });
+          markers[id].openPopup();
+        });
+        list.appendChild(li);
+      });
+      document.getElementById("member-count").textContent = Object.keys(data).length;
+    }
+
+    onValue(membersRef, (snapshot) => {
+      const data = snapshot.val();
+      if (!data) {
+        document.getElementById("empty-state").style.display = "flex";
+        return;
+      }
+      document.getElementById("empty-state").style.display = "none";
+
+      const bounds = [];
+
+      Object.entries(data).forEach(([id, member]) => {
+        if (!memberColors[id]) {
+          memberColors[id] = avatarColors[colorIndex % avatarColors.length];
+          colorIndex++;
+        }
+        const color = memberColors[id];
+        const icon = createAvatarIcon(member.name, color);
+        const popupContent = `
+          <div class="popup-inner">
+            <strong>${member.name}</strong>
+            <span>${timeAgo(member.timestamp)}</span>
+          </div>
+        `;
+
+        if (markers[id]) {
+          markers[id].setLatLng([member.lat, member.lng]);
+          markers[id].setIcon(icon);
+          markers[id].setPopupContent(popupContent);
+        } else {
+          markers[id] = L.marker([member.lat, member.lng], { icon })
+            .addTo(map)
+            .bindPopup(popupContent, { className: "custom-popup" });
+        }
+        bounds.push([member.lat, member.lng]);
+      });
+
+      updateMemberList(data);
+
+      if (bounds.length > 1) {
+        map.fitBounds(bounds, { padding: [60, 60] });
+      } else if (bounds.length === 1) {
+        map.setView(bounds[0], 14);
+      }
+    });
+  }
+</script>
+<style>
+  :root {
+    --bg: #0f1117;
+    --surface: #181c27;
+    --border: #252a38;
+    --accent: #E8572A;
+    --text: #e8e4dc;
+    --muted: #6b7280;
+    --panel-w: 300px;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'DM Mono', monospace;
+    height: 100vh;
+    overflow: hidden;
+    display: flex;
+  }
+
+  /* ACCESS DENIED */
+  #access-denied {
+    position: fixed; inset: 0;
+    background: var(--bg);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    z-index: 9999;
+  }
+  #access-denied .lock {
+    font-size: 48px;
+    animation: pulse 2s ease infinite;
+  }
+  #access-denied h2 {
+    font-family: 'Fraunces', serif;
+    font-size: 28px;
+    font-weight: 300;
+    color: var(--text);
+  }
+  #access-denied p {
+    color: var(--muted);
+    font-size: 13px;
+    text-align: center;
+    max-width: 280px;
+    line-height: 1.6;
+  }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+
+  /* APP */
+  #app {
+    width: 100%;
+    height: 100vh;
+    display: flex;
+  }
+
+  /* SIDEBAR */
+  .sidebar {
+    width: var(--panel-w);
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    z-index: 100;
+    flex-shrink: 0;
+  }
+
+  .sidebar-header {
+    padding: 24px 20px 16px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .logo {
+    font-family: 'Fraunces', serif;
+    font-size: 22px;
+    font-weight: 600;
+    color: var(--text);
+    letter-spacing: -0.5px;
+  }
+
+  .logo span {
+    color: var(--accent);
+    font-style: italic;
+  }
+
+  .subtitle {
+    font-size: 11px;
+    color: var(--muted);
+    margin-top: 4px;
+    letter-spacing: 0.05em;
+  }
+
+  .status-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 20px;
+    background: var(--bg);
+    border-bottom: 1px solid var(--border);
+    font-size: 11px;
+    color: var(--muted);
+  }
+
+  .status-dot {
+    width: 7px; height: 7px;
+    background: #4ade80;
+    border-radius: 50%;
+    animation: blink 2s ease infinite;
+  }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.3} }
+
+  .member-list-label {
+    font-size: 10px;
+    letter-spacing: 0.12em;
+    color: var(--muted);
+    text-transform: uppercase;
+    padding: 16px 20px 8px;
+  }
+
+  #member-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 4px 12px;
+  }
+
+  #member-list::-webkit-scrollbar { width: 3px; }
+  #member-list::-webkit-scrollbar-track { background: transparent; }
+  #member-list::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+  .member-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 8px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background 0.15s;
+    margin-bottom: 2px;
+  }
+  .member-item:hover { background: var(--border); }
+
+  .member-avatar {
+    width: 36px; height: 36px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    font-weight: 500;
+    color: white;
+    flex-shrink: 0;
+  }
+
+  .member-info { flex: 1; min-width: 0; }
+  .member-name { font-size: 13px; color: var(--text); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .member-time { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+  .member-pulse {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    opacity: 0.7;
+    flex-shrink: 0;
+  }
+
+  #empty-state {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    color: var(--muted);
+    font-size: 13px;
+    padding: 20px;
+    text-align: center;
+  }
+  #empty-state .icon { font-size: 32px; opacity: 0.4; }
+
+  .sidebar-footer {
+    padding: 16px 20px;
+    border-top: 1px solid var(--border);
+    font-size: 11px;
+    color: var(--muted);
+    line-height: 1.6;
+  }
+
+  /* MAP */
+  #map {
+    flex: 1;
+    height: 100vh;
+  }
+
+  /* Leaflet overrides */
+  .leaflet-container { background: #1a1f2e; }
+  .leaflet-tile { filter: invert(1) hue-rotate(180deg) brightness(0.85) saturate(0.8); }
+  .leaflet-control-zoom { border: 1px solid var(--border) !important; border-radius: 8px !important; overflow: hidden; }
+  .leaflet-control-zoom a { background: var(--surface) !important; color: var(--text) !important; border-bottom: 1px solid var(--border) !important; }
+  .leaflet-control-zoom a:hover { background: var(--border) !important; }
+  .leaflet-control-attribution { background: rgba(15,17,23,0.8) !important; color: var(--muted) !important; font-size: 10px !important; }
+  .leaflet-control-attribution a { color: var(--muted) !important; }
+
+  .custom-popup .leaflet-popup-content-wrapper {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+    padding: 0;
+  }
+  .custom-popup .leaflet-popup-tip { background: var(--surface); }
+  .custom-popup .leaflet-popup-content { margin: 0; }
+  .popup-inner { padding: 10px 14px; display: flex; flex-direction: column; gap: 2px; }
+  .popup-inner strong { font-size: 13px; color: var(--text); }
+  .popup-inner span { font-size: 11px; color: var(--muted); }
+
+  /* Mobile */
+  @media (max-width: 600px) {
+    .sidebar {
+      position: fixed;
+      bottom: 0; left: 0; right: 0;
+      width: 100%;
+      height: auto;
+      max-height: 45vh;
+      border-right: none;
+      border-top: 1px solid var(--border);
+      z-index: 1000;
+    }
+    #map { height: 55vh; }
+    #app { flex-direction: column; }
+    #member-list { max-height: 160px; }
+  }
+</style>
+</head>
+<body>
+
+<div id="access-denied" style="display:none">
+  <div class="lock">🔒</div>
+  <h2>Geen toegang</h2>
+  <p>Je hebt de juiste toegangscode nodig in de URL.<br>Vraag de link op bij de beheerder.</p>
+</div>
+
+<div id="app" style="display:none">
+  <div class="sidebar">
+    <div class="sidebar-header">
+      <div class="logo">Familie<span>tracker</span></div>
+      <div class="subtitle">Live locaties · beveiligd</div>
+    </div>
+    <div class="status-bar">
+      <div class="status-dot"></div>
+      <span id="member-count">0</span> familieleden actief
+    </div>
+    <div class="member-list-label">Locaties</div>
+    <div id="member-list">
+      <div id="empty-state" style="display:flex">
+        <div class="icon">📍</div>
+        Nog niemand deelt zijn locatie. Stuur de deel-link naar familieleden.
+      </div>
+    </div>
+    <div class="sidebar-footer">
+      Klik op een naam om naar die persoon te zoomen.
+    </div>
+  </div>
+  <div id="map"></div>
+</div>
+
+<script>
+  // Init map early so module script can reference window._map
+  window._map = L.map("map", {
+    center: [50.85, 5.35],
+    zoom: 10,
+    zoomControl: true
+  });
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    attribution: "© OpenStreetMap"
+  }).addTo(window._map);
+</script>
+</body>
+</html>

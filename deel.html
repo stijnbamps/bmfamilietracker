@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Deel mijn locatie</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Fraunces:ital,wght@0,300;0,600;1,300&display=swap" rel="stylesheet">
+
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+  import { getDatabase, ref, set } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
+
+  // ╔══════════════════════════════════════════╗
+  // ║  ZELFDE CONFIG ALS IN tracker.html      ║
+  // ╚══════════════════════════════════════════╝
+  const firebaseConfig = {
+    apiKey: "AIzaSyBBgvXg80IbNLw-4rPLUKensbMoJ7HrYDM",
+    authDomain: "bmfamilietracker.firebaseapp.com",
+    databaseURL: "https://bmfamilietracker-default-rtdb.europe-west1.firebasedatabase.app",
+    projectId: "bmfamilietracker",
+    storageBucket: "bmfamilietracker.firebasestorage.app",
+    messagingSenderId: "488385055540",
+    appId: "1:488385055540:web:fe77290e7eb8f1ce9cf361"
+  };
+
+  const SECRET_CODE = "familie2024";
+
+  const urlParams = new URLSearchParams(window.location.search);
+  const code = urlParams.get("code");
+
+  if (code !== SECRET_CODE) {
+    showScreen("screen-denied");
+  } else {
+    showScreen("screen-name");
+  }
+
+  let db, memberRef;
+  let watchId = null;
+  let memberName = "";
+  let memberId = "";
+
+  function showScreen(id) {
+    document.querySelectorAll(".screen").forEach(s => s.classList.remove("active"));
+    const el = document.getElementById(id);
+    if (el) el.classList.add("active");
+  }
+
+  function generateId(name) {
+    return name.toLowerCase().replace(/\s+/g, "_") + "_" + Math.random().toString(36).slice(2,6);
+  }
+
+  window.startWithName = function() {
+    const input = document.getElementById("name-input");
+    const name = input.value.trim();
+    if (!name || name.length < 2) {
+      input.classList.add("shake");
+      setTimeout(() => input.classList.remove("shake"), 500);
+      return;
+    }
+    memberName = name;
+    memberId = generateId(name);
+
+    const app = initializeApp(firebaseConfig);
+    db = getDatabase(app);
+    memberRef = ref(db, "locations/" + memberId);
+
+    showScreen("screen-share");
+  };
+
+  window.startSharing = function() {
+    showScreen("screen-loading");
+
+    if (!navigator.geolocation) {
+      showError("Je browser ondersteunt geen locatie.");
+      return;
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        pushLocation(pos);
+        startWatching();
+        showScreen("screen-active");
+        document.getElementById("active-name").textContent = memberName;
+      },
+      (err) => {
+        showError("Locatietoegang geweigerd. Geef toestemming in je browser.");
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  };
+
+  function pushLocation(pos) {
+    if (!memberRef) return;
+    set(memberRef, {
+      name: memberName,
+      lat: pos.coords.latitude,
+      lng: pos.coords.longitude,
+      accuracy: Math.round(pos.coords.accuracy),
+      timestamp: Date.now()
+    });
+    document.getElementById("accuracy-val").textContent = Math.round(pos.coords.accuracy) + "m";
+    document.getElementById("last-update").textContent = new Date().toLocaleTimeString("nl-BE");
+  }
+
+  function startWatching() {
+    watchId = navigator.geolocation.watchPosition(
+      pushLocation,
+      (err) => console.warn("Watch error:", err),
+      { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 }
+    );
+  }
+
+  window.stopSharing = function() {
+    if (watchId !== null) {
+      navigator.geolocation.clearWatch(watchId);
+      watchId = null;
+    }
+    if (memberRef) {
+      const { remove } = await import("https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js");
+      remove(memberRef);
+    }
+    showScreen("screen-stopped");
+  };
+
+  function showError(msg) {
+    showScreen("screen-error");
+    document.getElementById("error-msg").textContent = msg;
+  }
+</script>
+
+<style>
+  :root {
+    --bg: #0f1117;
+    --surface: #181c27;
+    --border: #252a38;
+    --accent: #E8572A;
+    --accent2: #f4a261;
+    --text: #e8e4dc;
+    --muted: #6b7280;
+    --green: #4ade80;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'DM Mono', monospace;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+
+  /* Subtle bg pattern */
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    background-image: radial-gradient(circle at 20% 20%, rgba(232,87,42,0.06) 0%, transparent 50%),
+                      radial-gradient(circle at 80% 80%, rgba(74,222,128,0.04) 0%, transparent 50%);
+    pointer-events: none;
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 36px 32px;
+    width: 100%;
+    max-width: 360px;
+    position: relative;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.4);
+  }
+
+  .screen { display: none; }
+  .screen.active { display: block; }
+
+  .logo {
+    font-family: 'Fraunces', serif;
+    font-size: 20px;
+    font-weight: 600;
+    color: var(--text);
+    margin-bottom: 4px;
+  }
+  .logo span { color: var(--accent); font-style: italic; }
+
+  .tag {
+    display: inline-block;
+    font-size: 10px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 28px;
+  }
+
+  h2 {
+    font-family: 'Fraunces', serif;
+    font-size: 26px;
+    font-weight: 300;
+    line-height: 1.2;
+    margin-bottom: 10px;
+    color: var(--text);
+  }
+
+  h2 em {
+    font-style: italic;
+    color: var(--accent);
+  }
+
+  p {
+    font-size: 13px;
+    color: var(--muted);
+    line-height: 1.7;
+    margin-bottom: 24px;
+  }
+
+  .input-group { margin-bottom: 20px; }
+
+  label {
+    display: block;
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 8px;
+  }
+
+  input[type="text"] {
+    width: 100%;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 13px 16px;
+    font-family: 'DM Mono', monospace;
+    font-size: 15px;
+    color: var(--text);
+    outline: none;
+    transition: border-color 0.2s, box-shadow 0.2s;
+  }
+  input[type="text"]:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(232,87,42,0.15);
+  }
+  input[type="text"].shake {
+    animation: shake 0.4s ease;
+    border-color: #ef4444;
+  }
+  @keyframes shake {
+    0%,100%{transform:translateX(0)}
+    20%{transform:translateX(-6px)}
+    40%{transform:translateX(6px)}
+    60%{transform:translateX(-4px)}
+    80%{transform:translateX(4px)}
+  }
+
+  .btn {
+    display: block;
+    width: 100%;
+    padding: 14px;
+    border-radius: 12px;
+    border: none;
+    font-family: 'DM Mono', monospace;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: transform 0.15s, opacity 0.15s;
+    letter-spacing: 0.03em;
+  }
+  .btn:active { transform: scale(0.98); }
+
+  .btn-primary {
+    background: var(--accent);
+    color: white;
+  }
+  .btn-primary:hover { opacity: 0.9; }
+
+  .btn-ghost {
+    background: transparent;
+    color: var(--muted);
+    border: 1px solid var(--border);
+    margin-top: 10px;
+  }
+  .btn-ghost:hover { border-color: var(--text); color: var(--text); }
+
+  .btn-danger {
+    background: transparent;
+    color: #ef4444;
+    border: 1px solid rgba(239,68,68,0.3);
+    margin-top: 10px;
+  }
+  .btn-danger:hover { background: rgba(239,68,68,0.1); }
+
+  /* Permission info */
+  .permission-note {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    margin-bottom: 20px;
+  }
+  .permission-note .icon { font-size: 18px; flex-shrink: 0; margin-top: 1px; }
+  .permission-note p { font-size: 12px; margin: 0; color: var(--muted); line-height: 1.5; }
+
+  /* Active screen */
+  .status-bubble {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: rgba(74,222,128,0.08);
+    border: 1px solid rgba(74,222,128,0.2);
+    border-radius: 12px;
+    padding: 14px 16px;
+    margin-bottom: 20px;
+  }
+  .pulse-dot {
+    width: 10px; height: 10px;
+    border-radius: 50%;
+    background: var(--green);
+    flex-shrink: 0;
+    animation: pulse 2s ease infinite;
+  }
+  @keyframes pulse { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:0.5;transform:scale(0.8)} }
+  .status-text { font-size: 13px; color: var(--green); }
+
+  .stats-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-bottom: 20px;
+  }
+  .stat-box {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px;
+  }
+  .stat-label { font-size: 10px; letter-spacing: 0.08em; color: var(--muted); text-transform: uppercase; margin-bottom: 4px; }
+  .stat-val { font-size: 16px; color: var(--text); font-weight: 500; }
+
+  /* Loading */
+  .spinner {
+    width: 40px; height: 40px;
+    border: 3px solid var(--border);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+    margin: 0 auto 20px;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Denied / Stopped */
+  .big-icon {
+    font-size: 48px;
+    text-align: center;
+    margin-bottom: 16px;
+  }
+</style>
+</head>
+<body>
+<div class="card">
+
+  <!-- SCREEN: ACCESS DENIED -->
+  <div class="screen" id="screen-denied">
+    <div class="logo">Familie<span>tracker</span></div>
+    <div class="tag">Toegang geweigerd</div>
+    <div class="big-icon">🔒</div>
+    <h2>Geen <em>toegang</em></h2>
+    <p>Je hebt een geldige link nodig. Vraag de juiste link op bij de beheerder van de tracker.</p>
+  </div>
+
+  <!-- SCREEN: NAAM INVULLEN -->
+  <div class="screen" id="screen-name">
+    <div class="logo">Familie<span>tracker</span></div>
+    <div class="tag">Stap 1 van 2</div>
+    <h2>Wie <em>ben</em> jij?</h2>
+    <p>Vul je naam in zodat de anderen je zien op de kaart.</p>
+    <div class="input-group">
+      <label>Jouw naam</label>
+      <input type="text" id="name-input" placeholder="bv. Stijn" maxlength="20"
+        onkeydown="if(event.key==='Enter') startWithName()">
+    </div>
+    <button class="btn btn-primary" onclick="startWithName()">Verder →</button>
+  </div>
+
+  <!-- SCREEN: TOESTEMMING -->
+  <div class="screen" id="screen-share">
+    <div class="logo">Familie<span>tracker</span></div>
+    <div class="tag">Stap 2 van 2</div>
+    <h2>Locatie <em>delen</em></h2>
+    <p>Je locatie wordt live gedeeld met je familie. Je kan dit op elk moment stoppen.</p>
+    <div class="permission-note">
+      <div class="icon">📍</div>
+      <p>Je browser zal toestemming vragen voor je locatie. Kies <strong style="color:var(--text)">Toestaan</strong> om door te gaan.</p>
+    </div>
+    <button class="btn btn-primary" onclick="startSharing()">Start delen</button>
+    <button class="btn btn-ghost" onclick="showScreen('screen-name')">← Terug</button>
+  </div>
+
+  <!-- SCREEN: LADEN -->
+  <div class="screen" id="screen-loading">
+    <div class="tag">Even geduld...</div>
+    <div class="spinner"></div>
+    <h2>Locatie <em>ophalen</em></h2>
+    <p>Je locatie wordt bepaald. Dit kan enkele seconden duren.</p>
+  </div>
+
+  <!-- SCREEN: ACTIEF DELEN -->
+  <div class="screen" id="screen-active">
+    <div class="logo">Familie<span>tracker</span></div>
+    <div class="tag">Live</div>
+    <div class="status-bubble">
+      <div class="pulse-dot"></div>
+      <span class="status-text">Locatie wordt gedeeld als <strong id="active-name"></strong></span>
+    </div>
+    <div class="stats-grid">
+      <div class="stat-box">
+        <div class="stat-label">Nauwkeurigheid</div>
+        <div class="stat-val" id="accuracy-val">—</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">Laatste update</div>
+        <div class="stat-val" id="last-update">—</div>
+      </div>
+    </div>
+    <p style="margin-bottom:12px">Houd deze pagina open op je telefoon. Je locatie wordt automatisch bijgewerkt.</p>
+    <button class="btn btn-danger" onclick="stopSharing()">■ Stop delen</button>
+  </div>
+
+  <!-- SCREEN: GESTOPT -->
+  <div class="screen" id="screen-stopped">
+    <div class="big-icon">👋</div>
+    <h2>Locatie <em>gestopt</em></h2>
+    <p>Je locatie wordt niet meer gedeeld en is verwijderd van de kaart.</p>
+    <button class="btn btn-primary" onclick="location.reload()">Opnieuw starten</button>
+  </div>
+
+  <!-- SCREEN: FOUT -->
+  <div class="screen" id="screen-error">
+    <div class="big-icon">⚠️</div>
+    <h2>Er ging iets <em>mis</em></h2>
+    <p id="error-msg">Onbekende fout.</p>
+    <button class="btn btn-primary" onclick="location.reload()">Probeer opnieuw</button>
+  </div>
+
+</div>
+
+<script>
+  function showScreen(id) {
+    document.querySelectorAll(".screen").forEach(s => s.classList.remove("active"));
+    const el = document.getElementById(id);
+    if (el) el.classList.add("active");
+  }
+</script>
+</body>
+</html>
